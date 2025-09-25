@@ -17,6 +17,7 @@ import {
   ImageStyle,
 } from 'react-native';
 import { LikeEntity, MatchEntity, UserEntity, Profile } from '../Entities';
+import { apiService } from '../src/services/api';
 
 const { width, height } = Dimensions.get('window');
 const CARD_WIDTH = Math.min(width * 0.92, 420);
@@ -36,6 +37,29 @@ interface HomePageProps {
   navigation?: any;
   route?: { params?: { currentUser ?: any; profile?: Profile; seeking?: ('Masculino' | 'Feminino' | 'Ambos')[] } };
 }
+
+/** ---------- Função para fotos de modelos reais ---------- */
+const getRandomModelPhoto = (): string => {
+  const modelPhotos = [
+    // Mulheres
+    'https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1488426862026-3ee34a7d66df?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1517841905240-472988babdf9?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1488161628813-04466f872be2?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    // Homens
+    'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+    'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=800&auto=format&fit=crop&ixlib=rb-4.0.3',
+  ];
+  return modelPhotos[Math.floor(Math.random() * modelPhotos.length)];
+};
 
 /** ---------- Mock de perfis (melhorado com mais gêneros para inclusão) ---------- */
 const generateMockProfiles = (): Profile[] => {
@@ -69,7 +93,7 @@ const generateMockProfiles = (): Profile[] => {
       name: `${name} ${i}`,
       age: 18 + Math.floor(Math.random() * 25), // Idade mais realista (18-42)
       bio: `${bios[Math.floor(Math.random() * bios.length)]} #${i}`,
-      photos: [`https://i.pravatar.cc/800?u=${timestamp}_${i}`],
+      photos: [getRandomModelPhoto()],
       interests: interestsBase.sort(() => 0.5 - Math.random()).slice(0, 2 + Math.floor(Math.random() * 3)),
       gender,
       seeking: seeking,
@@ -99,10 +123,11 @@ export default function HomePage({ route }: HomePageProps) {
   const [feedback, setFeedback] = useState<'like' | 'pass' | 'super-like' | 'match' | 'limit' | null>(null);
   const [likesLeft, setLikesLeft] = useState(0);
   const [showUpsell, setShowUpsell] = useState(false);
+  const [isApiConnected, setIsApiConnected] = useState(false);
 
   // Animations
   const position = useRef(new Animated.ValueXY()).current;
-  const nextCardScale = useRef(new Animated.Value(0.96)).current;
+  const nextCardScale = useRef(new Animated.Value(0.86)).current;
   const nextCardOpacity = useRef(new Animated.Value(0.85)).current;
   const feedbackOpacity = useRef(new Animated.Value(0)).current;
 
@@ -177,9 +202,29 @@ export default function HomePage({ route }: HomePageProps) {
     []
   );
 
+  // Verificar conexão com API
+  const checkApiConnection = useCallback(async () => {
+    try {
+      const healthResponse = await apiService.checkDatabaseHealth();
+      setIsApiConnected(healthResponse.ok);
+      
+      if (healthResponse.ok) {
+        console.log('✅ API conectada:', healthResponse.data);
+      } else {
+        console.warn('⚠️ API desconectada:', healthResponse.error);
+      }
+    } catch (error) {
+      console.warn('⚠️ Erro ao verificar API:', error);
+      setIsApiConnected(false);
+    }
+  }, []);
+
   const fetchProfiles = useCallback(async () => {
     setIsLoading(true);
     try {
+      // Verificar conexão com API
+      await checkApiConnection();
+
       // Reset likes se virou o dia
       const { today, left } = calcLikesLeft(currentUser );
       if (currentUser ?.last_like_date !== today) {
@@ -187,20 +232,51 @@ export default function HomePage({ route }: HomePageProps) {
       }
       setLikesLeft(left);
 
-      // Mock + filtro por e-mail E por preferências de gênero do usuário
+      // Tentar buscar perfis da API primeiro
+      if (isApiConnected && currentUser ?.id) {
+        apiService.setUserId(currentUser.id);
+        const apiResponse = await apiService.getProfiles({
+          gender: userSeeking.includes('Ambos') ? undefined : userSeeking[0],
+          limit: 20
+        });
+
+        if (apiResponse.ok && apiResponse.data) {
+          // Converter dados da API para formato local
+          const apiProfiles: Profile[] = apiResponse.data.map((p: any) => ({
+            id: p.id.toString(),
+            name: p.name,
+            age: p.age,
+            bio: p.bio || 'Sem descrição',
+            photos: Array.isArray(p.photos) ? p.photos : [p.photos || `https://i.pravatar.cc/400?u=${p.id}`],
+            interests: Array.isArray(p.interests) ? p.interests : [],
+            gender: p.gender,
+            seeking: Array.isArray(p.seeking) ? p.seeking : ['Masculino', 'Feminino'],
+            location_mock: p.location || 'Localização não informada',
+            is_verified: p.is_verified || false,
+            user_email: p.email || `user${p.id}@example.com`,
+          }));
+
+          setProfiles(apiProfiles);
+          setIndex(0);
+          preloadNextImage(0, apiProfiles);
+          return;
+        }
+      }
+
+      // Fallback para mock se API não estiver disponível
       const mock = generateMockProfiles();
       const filteredByEmail = mock.filter((p) => p.user_email !== currentUser ?.email);
-      // Filtro principal: só mostra perfis cujo gênero está nas preferências do usuário
       const filteredBySeeking = filteredByEmail.filter((p) => {
         if (userSeeking.includes('Ambos')) return true;
         return userSeeking.includes(p.gender as any);
       });
       setProfiles(filteredBySeeking);
       setIndex(0);
-
-      // Preload próxima
       preloadNextImage(0, filteredBySeeking);
+
     } catch (e) {
+      console.warn('Erro ao buscar perfis:', e);
+      // Fallback para mock em caso de erro
       const mock = generateMockProfiles();
       const filteredBySeeking = mock.filter((p) => {
         if (userSeeking.includes('Ambos')) return true;
@@ -211,7 +287,7 @@ export default function HomePage({ route }: HomePageProps) {
     } finally {
       setIsLoading(false);
     }
-  }, [calcLikesLeft, currentUser , preloadNextImage, userSeeking]);
+  }, [calcLikesLeft, currentUser , preloadNextImage, userSeeking, isApiConnected, checkApiConnection]);
 
   useEffect(() => {
     fetchProfiles();
@@ -284,6 +360,37 @@ export default function HomePage({ route }: HomePageProps) {
     setFeedback(type);
 
     try {
+      // Tentar usar API primeiro
+      if (isApiConnected && user?.id) {
+        apiService.setUserId(user.id);
+        const apiResponse = await apiService.createLike({
+          targetUserId: likedProfile.id,
+          action: type === 'super-like' ? 'like' : type
+        });
+
+        if (apiResponse.ok && apiResponse.data) {
+          const { matched, matchId } = apiResponse.data;
+          
+          if (type === 'like' || type === 'super-like') {
+            const today = new Date().toISOString().split('T')[0];
+            const updatedLikes = (user?.likes_today || 0) + 1;
+            await UserEntity.updateMyUserData({ likes_today: updatedLikes, last_like_date: today });
+            setLikesLeft((prev) => Math.max(0, prev - 1));
+            
+            if (matched) {
+              setFeedback('match');
+              // Opcional: navegar para chat se houver match
+              if (matchId) {
+                console.log('🎉 Match criado! ID:', matchId);
+                // navigation.navigate('Chat', { matchId });
+              }
+            }
+          }
+          return;
+        }
+      }
+
+      // Fallback para sistema local
       await LikeEntity.create({
         liker_profile_id: profile.id!,
         liked_profile_id: likedProfile.id!,
@@ -351,9 +458,16 @@ export default function HomePage({ route }: HomePageProps) {
       <StatusBar barStyle="dark-content" backgroundColor="#fff" />
       <TopBar onSettings={() => Alert.alert('Configurações', `Preferências atuais: ${userSeeking.join(', ')}\nAjuste em Perfil > Preferências.`)} />
       <View style={styles.content}>
-        {/* Indicador de preferências (opcional, para UX) */}
+        {/* Indicador de preferências e status da API */}
         <View style={styles.preferencesIndicator}>
           <Text style={styles.preferencesText}>Mostrando: {userSeeking.join(', ')}</Text>
+          <Text style={styles.testText}>🧪 TESTE: Layout atualizado!</Text>
+          <View style={styles.statusIndicator}>
+            <View style={[styles.statusDot, { backgroundColor: isApiConnected ? '#4CAF50' : '#F44336' }]} />
+            <Text style={styles.statusText}>
+              {isApiConnected ? '🟢 Online' : '🔴 Offline'}
+            </Text>
+          </View>
         </View>
 
         {/* Próximo cartão (abaixo, com scale/opacity) */}
@@ -554,20 +668,28 @@ function FooterActions({
         <Text style={styles.likesCounterText}>{likesLeft} likes restantes</Text>
       </View>
       <View style={styles.actionButtons}>
-        <TouchableOpacity style={styles.actionButton} onPress={onPass}>
-          <Text style={styles.actionButtonText}>✕</Text>
+        {/* Botão Pass (X) */}
+        <TouchableOpacity 
+          style={[styles.actionButton, { backgroundColor: '#8e8e93' }]} 
+          onPress={onPass}
+        >
+          <Text style={[styles.actionButtonText, { color: '#fff', fontSize: 30 }]}>✕</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton} onPress={onRewind} disabled={!canRewind}>
-          <Text style={[styles.actionButtonText, !canRewind && styles.disabledButton]}>↶</Text>
+        
+        {/* Botão Super Like (⭐) */}
+        <TouchableOpacity 
+          style={[styles.actionButton, { backgroundColor: '#ff2d55', width: 72, height: 72, borderRadius: 36 }]} 
+          onPress={onSuperLike}
+        >
+          <Text style={[styles.actionButtonText, { color: '#fff', fontSize: 26 }]}>⭐</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton} onPress={onSuperLike}>
-          <Text style={styles.actionButtonText}>⭐</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton} onPress={onLike}>
-          <Text style={styles.actionButtonText}>❤️</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton} onPress={onBoost} disabled={!canBoost}>
-          <Text style={[styles.actionButtonText, !canBoost && styles.disabledButton]}>⚡</Text>
+        
+        {/* Botão Like (❤️) */}
+        <TouchableOpacity 
+          style={[styles.actionButton, { backgroundColor: '#ff3b30' }]} 
+          onPress={onLike}
+        >
+          <Text style={[styles.actionButtonText, { color: '#fff', fontSize: 30 }]}>❤️</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -591,10 +713,12 @@ function UpsellBanner({ onClose, onUpgrade }: { onClose: () => void; onUpgrade: 
   );
 }
 
+const BAR_H = 92; // Altura da barra de ações
+
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#f8f6f8', // Mudança visível: fundo mais claro
   },
   topBar: {
     flexDirection: 'row',
@@ -604,15 +728,16 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     borderBottomWidth: 1,
     borderBottomColor: '#f0f0f0',
+    backgroundColor: '#fff',
   },
   brandHeart: {
     fontSize: 24,
-    color: '#EC4899',
+    color: '#FF0000', // Mudança visível: cor vermelha
   },
   brand: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#FF0000', // Mudança visível: cor vermelha
   },
   settingsBtn: {
     padding: 8,
@@ -622,7 +747,9 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
+    paddingBottom: BAR_H + 12, // Espaço para a barra não cobrir o card
+    marginLeft: '5%', // Compensar o deslocamento do card
   },
   preferencesIndicator: {
     paddingVertical: 10,
@@ -631,6 +758,28 @@ const styles = StyleSheet.create({
   preferencesText: {
     fontSize: 14,
     color: '#666',
+    marginBottom: 4,
+  },
+  statusIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  statusText: {
+    fontSize: 12,
+    color: '#666',
+  },
+  testText: {
+    fontSize: 16,
+    color: '#FF0000',
+    fontWeight: 'bold',
+    marginVertical: 8,
+    textAlign: 'center',
   },
   loadingWrap: {
     flex: 1,
@@ -641,7 +790,7 @@ const styles = StyleSheet.create({
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
     backgroundColor: '#f0f0f0',
-    borderRadius: 20,
+    borderRadius: 18,
     marginBottom: 20,
   },
   loadingText: {
@@ -653,25 +802,26 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
-    borderRadius: 20,
+    borderRadius: 18,
     backgroundColor: '#fff',
+    overflow: 'hidden', // Importante para cortar a imagem
+    left: '0%', // 5% mais à direita
   },
   cardShadow: {
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
   },
   cardImageWrap: {
-    flex: 1,
+    height: CARD_HEIGHT * 0.72, // 72% da altura do card
     position: 'relative',
   },
   cardImage: {
     width: '100%',
     height: '100%',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    resizeMode: 'cover', // Importante para centralizar e cortar
   } as ImageStyle,
   imageLoading: {
     position: 'absolute',
@@ -684,19 +834,19 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    padding: 20,
-    borderBottomLeftRadius: 20,
-    borderBottomRightRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.35)', // Fundo mais sutil
+    padding: 14,
+    borderBottomLeftRadius: 18,
+    borderBottomRightRadius: 18,
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 4,
   },
   cardName: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 22,
+    fontWeight: '700',
     color: '#fff',
     marginRight: 8,
   },
@@ -710,32 +860,31 @@ const styles = StyleSheet.create({
     color: '#4CAF50',
   },
   cardBio: {
-    fontSize: 16,
+    fontSize: 14,
     color: '#fff',
-    marginBottom: 12,
-    lineHeight: 22,
+    marginBottom: 6,
+    lineHeight: 20,
   },
   interestsContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   interestTag: {
     backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 15,
-    marginRight: 8,
-    marginBottom: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginRight: 6,
+    marginBottom: 2,
   },
   interestText: {
-    fontSize: 12,
+    fontSize: 11,
     color: '#fff',
   },
   locationText: {
-    fontSize: 14,
-    color: '#fff',
-    opacity: 0.8,
+    fontSize: 12,
+    color: '#eee',
   },
   ribbon: {
     position: 'absolute',
@@ -782,13 +931,23 @@ const styles = StyleSheet.create({
   },
   footerActions: {
     position: 'absolute',
-    bottom: 50,
-    left: 20,
-    right: 20,
+    left: 0,
+    right: 0,
+    bottom: 18,
+    height: BAR_H,
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
     alignItems: 'center',
+    zIndex: 10,
+    elevation: 10,
+    pointerEvents: 'box-none', // Permite toque nos botões
   },
   likesCounter: {
-    marginBottom: 20,
+    position: 'absolute',
+    top: -30,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
   },
   likesCounterText: {
     fontSize: 14,
@@ -796,21 +955,22 @@ const styles = StyleSheet.create({
   },
   actionButtons: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    justifyContent: 'space-evenly',
     width: '100%',
+    alignItems: 'center',
   },
   actionButton: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     backgroundColor: '#fff',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 4,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    elevation: 6,
   },
   actionButtonText: {
     fontSize: 24,
