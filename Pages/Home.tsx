@@ -247,7 +247,7 @@ export default function HomePage({ route }: HomePageProps) {
             name: p.name,
             age: p.age,
             bio: p.bio || 'Sem descrição',
-            photos: Array.isArray(p.photos) ? p.photos : [p.photos || `https://i.pravatar.cc/400?u=${p.id}`],
+            photos: Array.isArray(p.photos) ? p.photos : [p.photos || getRandomModelPhoto()],
             interests: Array.isArray(p.interests) ? p.interests : [],
             gender: p.gender,
             seeking: Array.isArray(p.seeking) ? p.seeking : ['Masculino', 'Feminino'],
